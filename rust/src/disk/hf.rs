@@ -709,8 +709,8 @@ mod tests {
             60.0,
         );
         // Single-link baseline vs double-link to same blob to verify exact deduplication.
-        let _m_single = mk_repo(&hub, "models--org--single", &[("w1.bin", &b_new)], now, 1.0);
-        let _m_dup = mk_repo(&hub, "models--org--dup", &[("w1.bin", &b_new), ("w1_dup.bin", &b_new)], now, 1.0);
+        let _m_single = mk_repo(&hub, "models--org--single", &[("w1.bin", &b_new), ("shared.bin", &b_shared)], now, 1.0);
+        let _m_dup = mk_repo(&hub, "models--org--dup", &[("w1.bin", &b_new), ("w1_dup.bin", &b_new), ("shared.bin", &b_shared)], now, 1.0);
 
         let report = scan_hub_at(&hf.to_string_lossy(), 30, now, ORPHAN_GRACE_SECS).unwrap();
         let m_old = report.models.iter().find(|m| m.display_name == "org/stale").unwrap();
