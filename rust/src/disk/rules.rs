@@ -1,5 +1,6 @@
 // Copyright (c) 2026 SONBEAT. All rights reserved. Kleaner License, see LICENSE.
-use super::projects::{Why, in_repo, stale, unused};
+use super::hf;
+use super::projects::{STALE_DAYS, Why, in_repo, stale, unused};
 use super::scan::{DiskTree, SEP, basename, dirname, system_drive, under};
 use crate::util::{IS_MAC, IS_WIN, home, tr};
 use regex::Regex;
@@ -99,6 +100,28 @@ fn rule(p: &str, text: &'static str, group: &'static str, del: bool, check: Opti
     Rule { re: Regex::new(&format!("(?i){p}")).unwrap(), text, group, deletable: del, default: false, check, pick }
 }
 
+static HF_MODEL_RULE: LazyLock<Rule> = LazyLock::new(|| {
+    rule(
+        r"\\\.cache\\huggingface\\hub\\(models|datasets|spaces)--[^\\]+$",
+        "Model tải về, tải lại khi cần",
+        AI,
+        true,
+        Some(Box::new(hf::is_hf_model_dir)),
+        None,
+    )
+});
+
+static HF_ORPHAN_RULE: LazyLock<Rule> = LazyLock::new(|| {
+    rule(
+        r"\\\.cache\\huggingface\\hub\\blobs#orphans$",
+        "Blob mồ côi HuggingFace (không còn model nào dùng)",
+        AI,
+        true,
+        Some(Box::new(|p: &str| hf::parse_orphan_path(p).is_some())),
+        None,
+    )
+});
+
 static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
     let s = Some(stale as Pick);
     let u = Some(unused as Pick);
@@ -121,6 +144,8 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
         ),
         rule(r"\\workspacestorage$", "Dữ liệu workspace cũ của VS Code/Cursor", CACHE, true, None, None),
         rule(r"\\\.rustup$", "Toolchain Rust: gỡ bản cũ bằng rustup toolchain uninstall", CACHE, false, None, None),
+        rule(r"\\\.cache\\huggingface\\hub\\(models|datasets|spaces)--[^\\]+$", "Model tải về, tải lại khi cần", AI, true, Some(Box::new(hf::is_hf_model_dir)), None),
+        rule(r"\\\.cache\\huggingface\\hub\\blobs#orphans$", "Blob mồ côi HuggingFace (không còn model nào dùng)", AI, true, Some(Box::new(|p: &str| hf::parse_orphan_path(p).is_some())), None),
         rule(r"\\\.cache\\(huggingface|torch|whisper)$|\\ollama\\models$|\\\.lmstudio\\models$", "Model tải về, tải lại khi cần", AI, true, None, u),
         rule(r"\\\.?venv[\w\-\.]*$", "Môi trường Python, tạo lại bằng pip install", AI, true, Some(Box::new(|p: &str| !app_area(p) && Path::new(p).join("pyvenv.cfg").exists())), s),
         rule(r"\.(pt|pth|safetensors|gguf|ckpt|onnx|engine|plan|trt)$", "File model AI", AI, true, outside_apps(), u),
@@ -258,6 +283,9 @@ pub fn can_delete(path: &str, manual: bool) -> bool {
     if dirname(&n) == *USERS || manual && KEEP.iter().any(|k| *k == n || under(k, &n)) {
         return false;
     }
+    if hf::parse_orphan_path(path).is_some() {
+        return !is_mount_or_link(hf::display_path(path));
+    }
     !is_mount_or_link(path) && Path::new(path).exists()
 }
 
@@ -268,10 +296,14 @@ pub struct Suggestion {
     pub deletable: bool,
     pub default: bool,
     pub why: Why,
+    pub note_override: Option<String>,
 }
 
 impl Suggestion {
     pub fn note(&self) -> String {
+        if let Some(n) = &self.note_override {
+            return n.clone();
+        }
         let w = if self.why.0.is_empty() { String::new() } else { format!(" · {}", self.why.text()) };
         tr(self.rule.text) + &w
     }
@@ -287,19 +319,58 @@ pub fn suggestions(tree: &DiskTree, limit: usize) -> Vec<Suggestion> {
         .chain(tree.big_files.iter().map(|(s, p, _)| (*s, p.as_str(), true)))
         .collect();
     cands.sort_by(|a, b| b.cmp(a));
+    let has_hf = cands.iter().any(|(_, p, _)| hf::is_hf_root(p));
     let mut picked: Vec<&str> = Vec::new();
     let mut out = Vec::new();
     for (size, path, _) in cands {
         if picked.iter().any(|q| under(path, q)) {
             continue;
         }
+        if hf::is_hf_root(path) {
+            if let Some(report) = hf::scan_hub(path, STALE_DAYS) {
+                picked.push(path);
+                for m in &report.models {
+                    let display_size = if m.shared_size > 0 { m.exclusive_size } else { m.unique_size };
+                    out.push(Suggestion {
+                        path: m.path.clone(),
+                        size: display_size,
+                        rule: &HF_MODEL_RULE,
+                        deletable: can_delete(&m.path, false),
+                        default: m.stale,
+                        why: Why::default(),
+                        note_override: Some(hf::format_model_note(m)),
+                    });
+                }
+                if report.orphan_size > 0 && report.orphan_count > 0 {
+                    out.push(Suggestion {
+                        path: report.orphan_path.clone(),
+                        size: report.orphan_size,
+                        rule: &HF_ORPHAN_RULE,
+                        deletable: can_delete(&report.orphan_path, false),
+                        default: report.orphan_stale,
+                        why: Why::default(),
+                        note_override: Some(hf::format_orphan_note(
+                            report.orphan_count,
+                            report.orphan_last_used,
+                            report.orphan_stale,
+                            report.orphan_idle_days,
+                        )),
+                    });
+                }
+                continue;
+            }
+        }
         let Some(r) = rule_for(path) else { continue };
         picked.push(path);
         let (default, why) = r.pick.map_or((r.default, Why::default()), |f| f(path));
-        out.push(Suggestion { path: path.to_string(), size, rule: r, deletable: can_delete(path, false), default, why });
-        if out.len() >= limit {
+        out.push(Suggestion { path: path.to_string(), size, rule: r, deletable: can_delete(path, false), default, why, note_override: None });
+        if !has_hf && out.len() >= limit {
             break;
         }
+    }
+    if has_hf {
+        out.sort_by(|a, b| b.size.cmp(&a.size));
+        out.truncate(limit);
     }
     out
 }

@@ -220,7 +220,7 @@ fn del_files(ui: &AppWindow, mode: String, cur: HashMap<String, u64>, one: bool)
             });
             let mut lines = Vec::new();
             for p in list.iter().take(8) {
-                lines.push(format!("{}  ·  {}", fmt_size(cur[*p]), p));
+                lines.push(format!("{}  ·  {}", fmt_size(cur[*p]), super::hf_display_path(p)));
                 if let Some(r) = risks.get(*p) {
                     lines.push(format!("      {r}"));
                 }
