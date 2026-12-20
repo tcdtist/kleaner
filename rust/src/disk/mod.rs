@@ -3,6 +3,7 @@
 mod api;
 mod delete;
 pub mod elevated;
+mod hf;
 mod mft;
 mod page;
 mod projects;
@@ -10,6 +11,10 @@ mod risk;
 mod rules;
 mod scan;
 mod view;
+
+pub fn hf_display_path(path: &str) -> &str {
+    hf::display_path(path)
+}
 
 use crate::AppWindow;
 

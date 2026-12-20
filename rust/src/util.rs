@@ -222,6 +222,7 @@ fn shell(verb: &str, file: &str, params: &str) -> bool {
 }
 
 pub fn open_path(path: &str, select: bool) {
+    let path = crate::disk::hf_display_path(path);
     #[cfg(windows)]
     {
         if select {
