@@ -206,9 +206,6 @@ fn scan_repo_dir(repo_dir: &Path, canon_blobs: Option<&Path>, strict: bool) -> R
                 Err(_) => continue,
             };
             if ft.is_symlink() {
-                if let Ok(md) = fs::symlink_metadata(&p) {
-                    own_last_used = own_last_used.max(secs(md.accessed())).max(secs(md.modified()));
-                }
                 if let Some(cb) = canon_blobs {
                     if let Some(blob) = resolve_blob(&p, cb, strict)? {
                         blobs.insert(blob);
