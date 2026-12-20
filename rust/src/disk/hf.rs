@@ -250,8 +250,8 @@ pub fn collect_referenced_blobs(hub: &Path) -> Result<HashSet<PathBuf>, String> 
         }
         let ft = match e.file_type() {
             Ok(ft) => ft,
-            Err(e) if e.kind() == ErrorKind::NotFound => continue,
-            Err(e) => return Err(format!("file_type {}: {e}", e.path().display())),
+            Err(err) if err.kind() == ErrorKind::NotFound => continue,
+            Err(err) => return Err(format!("file_type {}: {err}", e.path().display())),
         };
         if ft.is_dir() && !ft.is_symlink() {
             let scanned = scan_repo_dir(&e.path(), Some(&canon_blobs), true)?;
